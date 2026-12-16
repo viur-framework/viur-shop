@@ -1,5 +1,6 @@
 import typing as t
 
+from viur.core import db
 from viur.core.bones import RelationalBone, RelationalUpdateLevel
 from viur.core.skeleton import SkeletonInstance
 
@@ -57,3 +58,42 @@ class SnapshotRelationalBone(RelationalBone):
             logger.debug(f"Skipping refresh of frozen {name!r} on {skel['key']!r}")
             return
         super().refresh(skel, name)
+
+    def postSavedHandler(self, skel: SkeletonInstance, boneName: str, key: db.Key) -> None:
+        """Write the relation entries like any :class:`RelationalBone`, and take
+        them out of ``update_relations`` once the owning skeleton is frozen.
+
+        viur-core stores the bone's static ``updateLevel`` in every
+        ``viur-relations`` entry. Its ``update_relations`` task patches each source
+        entity whose entry is ``Always`` whenever the referenced entity is written
+        (``changedate`` changes on every write and is part of ``refKeys={"*"}``).
+        For a frozen skeleton :meth:`refresh` is a no-op, so that patch rewrites
+        the frozen skeleton unchanged -- for every order that ever used an
+        address, on every write of that address.
+
+        Once frozen, the entries are therefore downgraded to
+        ``OnValueAssignment``, which ``update_relations`` does not query. Entries
+        written before this change are downgraded on the next write of their
+        frozen skeleton -- at the latest by the next ``update_relations`` run that
+        patches it.
+        """
+        super().postSavedHandler(skel, boneName, key)
+
+        if not self.is_frozen(skel):
+            return
+
+        # Same query viur-core uses to find the entries it has just written
+        query = db.Query("viur-relations") \
+            .filter("viur_src_kind =", key.kind) \
+            .filter("viur_dest_kind =", self.kind) \
+            .filter("viur_src_property =", boneName) \
+            .filter("src.__key__ =", key)
+
+        to_put = []
+        for entity in query.iter():
+            if entity.get("viur_relational_updateLevel") == RelationalUpdateLevel.Always.value:
+                entity["viur_relational_updateLevel"] = RelationalUpdateLevel.OnValueAssignment.value
+                to_put.append(entity)
+
+        if to_put:
+            db.put(to_put)
