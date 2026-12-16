@@ -9,7 +9,6 @@ from viur.core.prototypes.tree import TreeSkel
 from viur.core.skeleton import RelSkel, SkeletonInstance
 from viur.shop.types import *
 
-from ._bones import SnapshotRelationalBone
 from .vat import VatIncludedSkel
 from ..globals import SHOP_INSTANCE, SHOP_LOGGER
 from ..skeletons.article import ArticleAbstractSkel
@@ -355,14 +354,17 @@ class CartNodeSkel(TreeSkel):
         defaultValue=0,
     )
 
-    shipping_address = SnapshotRelationalBone(
+    shipping_address = RelationalBone(
         kind="{{viur_shop_modulename}}_address",
         module="{{viur_shop_modulename}}/address",
         refKeys={
             "*",
         },
-        # keep the copy in sync while the cart is open, freeze it once frozen
-        # (default is_frozen reads the CartNodeSkel.is_frozen bone):
+        # keep the copy in sync while the cart is open, freeze it once frozen:
+        update_level=lambda skel: (
+            RelationalUpdateLevel.OnValueAssignment if skel["is_frozen"]
+            else RelationalUpdateLevel.Always
+        ),
     )
 
     customer_comment = TextBone(

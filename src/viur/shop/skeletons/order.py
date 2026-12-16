@@ -4,7 +4,6 @@ from viur.core import translate
 from viur.core.bones import *
 from viur.core.skeleton import Skeleton, SkeletonInstance
 from viur.shop.types import *
-from ._bones import SnapshotRelationalBone
 from ..globals import SHOP_INSTANCE, SHOP_LOGGER
 
 logger = SHOP_LOGGER.getChild(__name__)
@@ -20,7 +19,7 @@ def get_payment_providers() -> dict[str, str | translate]:
 class OrderSkel(Skeleton):
     kindName = "{{viur_shop_modulename}}_order"
 
-    billing_address = SnapshotRelationalBone(
+    billing_address = RelationalBone(
         kind="{{viur_shop_modulename}}_address",
         module="{{viur_shop_modulename}}/address",
         searchable=True,
@@ -29,7 +28,10 @@ class OrderSkel(Skeleton):
             "*",
         },
         # keep the copy in sync while the order is open, freeze it once ordered:
-        is_frozen=lambda skel: bool(skel["is_ordered"]),
+        update_level=lambda skel: (
+            RelationalUpdateLevel.OnValueAssignment if skel["is_ordered"]
+            else RelationalUpdateLevel.Always
+        ),
     )
 
     customer = RelationalBone(
