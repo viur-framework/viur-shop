@@ -4,11 +4,10 @@ from google.protobuf.message import DecodeError
 
 import viur.shop.types.exceptions as e
 from viur.core import current, db, errors, exposed, force_post
-from viur.core.render.json.default import DefaultRender as JsonRenderer
 from viur.shop.modules.abstract import ShopModuleAbstract
 from viur.shop.skeletons import ShippingSkel
 from viur.shop.types import *
-from ..globals import SENTINEL, SHOP_INSTANCE_VI, SHOP_LOGGER
+from ..globals import SENTINEL, SHOP_LOGGER
 
 if t.TYPE_CHECKING:
     from viur.shop import SkeletonInstance_T
@@ -20,10 +19,6 @@ logger = SHOP_LOGGER.getChild(__name__)
 # TODO: add permission concept
 
 class Api(ShopModuleAbstract):
-
-    @property
-    def json_renderer(self) -> JsonRenderer:
-        return SHOP_INSTANCE_VI.get().render
 
     @exposed
     def article_view(
@@ -364,7 +359,7 @@ class Api(ShopModuleAbstract):
         children = []
         for child_skel in self.shop.cart.get_children(cart_key):
             assert issubclass(child_skel.skeletonCls, (self.shop.cart.nodeSkelCls, self.shop.cart.leafSkelCls))
-            child = self.json_renderer.renderSkelValues(child_skel)
+            child = child_skel.dump()
             # if issubclass(child_skel.skeletonCls, self.shop.cart.leafSkelCls):
             #     logger.debug(f'{child_skel = }')
             #     logger.debug(f'{child_skel["price"] = }')

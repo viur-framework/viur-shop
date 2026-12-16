@@ -8,7 +8,7 @@ from viur.core.render.json.default import CustomJsonEncoder
 from viur.core.skeleton import SkeletonInstance
 
 from .data import ClientError
-from ..globals import SHOP_INSTANCE_VI, SHOP_LOGGER
+from ..globals import SHOP_LOGGER
 
 logger = SHOP_LOGGER.getChild(__name__)
 
@@ -16,8 +16,7 @@ logger = SHOP_LOGGER.getChild(__name__)
 class ExtendedCustomJsonEncoder(CustomJsonEncoder):
     def default(self, o: t.Any) -> t.Any:
         if isinstance(o, SkeletonInstance):
-            # We're using the ViRender of the (hopefully) always existing user module
-            return SHOP_INSTANCE_VI.get().render.renderSkelValues(toolkit.without_render_preparation(o))
+            return toolkit.without_render_preparation(o).dump()
         elif isinstance(o, ClientError):
             return {"ClientError": dataclasses.asdict(o)}
         return super().default(o)
