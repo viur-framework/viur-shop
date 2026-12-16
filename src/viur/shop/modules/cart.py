@@ -159,8 +159,9 @@ class Cart(ShopModuleAbstract, Tree):
         """
         self.shop.discount.revalidate_session_basket()
         return self.render.listRootNodes([
-            skel.dump()
-            for skel in self.getAvailableRootNodes(*args, **kwargs)
+            # Wishlists come as plain dicts, only the session cart is a skeleton
+            node.dump() if isinstance(node, SkeletonInstance) else node
+            for node in self.getAvailableRootNodes(*args, **kwargs)
         ])
 
     # --- helpers -------------------------------------------------------------
