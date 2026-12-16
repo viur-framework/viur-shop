@@ -27,7 +27,7 @@
 ## 🚀 Requirements
 
 - [ViUR Framework (viur-core)](https://www.viur.dev/) installed and configured  
-- Python **3.11+**  
+- Python **3.12+**  
 
 ---
 
