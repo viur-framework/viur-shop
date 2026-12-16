@@ -1,4 +1,6 @@
+import time
 import typing as t
+from itertools import chain
 
 from viur.core import db
 from viur.core.bones import RelationalBone, RelationalUpdateLevel
@@ -60,40 +62,131 @@ class SnapshotRelationalBone(RelationalBone):
         super().refresh(skel, name)
 
     def postSavedHandler(self, skel: SkeletonInstance, boneName: str, key: db.Key) -> None:
-        """Write the relation entries like any :class:`RelationalBone`, and take
-        them out of ``update_relations`` once the owning skeleton is frozen.
+        """Write the ``viur-relations`` entries like :class:`RelationalBone`, but
+        with ``OnValueAssignment`` instead of ``Always`` once the owning skeleton
+        is frozen.
 
-        viur-core stores the bone's static ``updateLevel`` in every
-        ``viur-relations`` entry. Its ``update_relations`` task patches each source
-        entity whose entry is ``Always`` whenever the referenced entity is written
-        (``changedate`` changes on every write and is part of ``refKeys={"*"}``).
-        For a frozen skeleton :meth:`refresh` is a no-op, so that patch rewrites
-        the frozen skeleton unchanged -- for every order that ever used an
-        address, on every write of that address.
+        viur-core stores the bone's static ``updateLevel`` in every entry, and its
+        ``update_relations`` task patches each source entity whose entry is
+        ``Always`` whenever the referenced entity is written (``changedate`` changes
+        on every write and is part of ``refKeys={"*"}``). For a frozen skeleton
+        :meth:`refresh` is a no-op, so that patch would rewrite it unchanged - for
+        every order that ever used an address, on every write of that address.
+        ``update_relations`` does not query ``OnValueAssignment`` entries.
 
-        Once frozen, the entries are therefore downgraded to
-        ``OnValueAssignment``, which ``update_relations`` does not query. Entries
-        written before this change are downgraded on the next write of their
-        frozen skeleton -- at the latest by the next ``update_relations`` run that
+        Entries written before this change are switched on the next write of their
+        frozen skeleton, at the latest by the next ``update_relations`` run that
         patches it.
+
+        Copy of ``RelationalBone.postSavedHandler`` (viur-core 3.9.7, identical
+        since 3.8.41 except for the corrupt-entry ``except``); only the update
+        level differs. Replace it by a viur-core hook once one exists.
         """
-        super().postSavedHandler(skel, boneName, key)
+        update_level = RelationalUpdateLevel.OnValueAssignment if self.is_frozen(skel) else self.updateLevel
 
-        if not self.is_frozen(skel):
-            return
+        viur_src_kind = key.kind
+        viur_src_property = boneName
 
-        # Same query viur-core uses to find the entries it has just written
+        # Hack for RelationalBones in containers (like RecordBones)
+        if "." in boneName:
+            _, boneName = boneName.rsplit(".", 1)  # bone name to fummel out of the skeleton (again...)
+
+        if not skel[boneName]:
+            values = []
+        elif self.multiple and self.languages:
+            values = chain(*skel[boneName].values())
+        elif self.languages:
+            values = list(skel[boneName].values())
+        elif self.multiple:
+            values = skel[boneName]
+        else:
+            values = [skel[boneName]]
+
+        # Keep a set of all referenced keys
+        values = [value for value in values if value]
+        values_keys = {value["dest"]["key"] for value in values}
+
+        # Referenced parent values
+        src_values = db.Entity(key)
+        if skel.dbEntity:
+            src_values |= {bone: skel.dbEntity.get(bone) for bone in self.parentKeys or ()}
+
+        # Now is now, nana nananaaaaaaa...
+        now = time.time()
+
+        # All relation entities share the source entity's group (parent=key), so they are
+        # collected here and written in one commit instead of one put per relation: that is a
+        # single round-trip, and a single write against the one-write-per-second-and-entity-group
+        # rate limit rather than one per relation.
+        to_put: list[db.Entity] = []
+        to_delete: list[db.Key] = []
+
+        # Helper function to fill a relation entity from a bone value
+        def __update_relation(entity: db.Entity, data: dict):
+            ref_skel = data["dest"]
+            rel_skel = data["rel"]
+
+            entity["dest"] = ref_skel.serialize(parentIndexed=True)
+            entity["rel"] = rel_skel.serialize(parentIndexed=True) if rel_skel else None
+            entity["src"] = src_values
+
+            entity["viur_src_kind"] = viur_src_kind
+            entity["viur_src_property"] = viur_src_property
+            entity["viur_dest_kind"] = self.kind
+            entity["viur_delayed_update_tag"] = now
+            entity["viur_relational_updateLevel"] = update_level.value  # the only change to viur-core
+            entity["viur_relational_consistency"] = self.consistency.value
+            # Store expanded bone names, not raw refKeys patterns.
+            # refKeys may contain fnmatch wildcards (e.g. "delivery_time_*" matching
+            # "delivery_time_min", "delivery_time_max", "delivery_time_range").
+            # update_relations filters viur-relations via Datastore IN-query with the
+            # literal changed bone name - wildcard patterns would never match there.
+            entity["viur_foreign_keys"] = list(self._ref_keys)
+            entity["viurTags"] = skel.dbEntity.get("viurTags") if skel.dbEntity else None
+
+            to_put.append(entity)
+
+        # Query and update existing entries pointing to this bone
         query = db.Query("viur-relations") \
-            .filter("viur_src_kind =", key.kind) \
+            .filter("viur_src_kind =", viur_src_kind) \
             .filter("viur_dest_kind =", self.kind) \
-            .filter("viur_src_property =", boneName) \
+            .filter("viur_src_property =", viur_src_property) \
             .filter("src.__key__ =", key)
 
-        to_put = []
         for entity in query.iter():
-            if entity.get("viur_relational_updateLevel") == RelationalUpdateLevel.Always.value:
-                entity["viur_relational_updateLevel"] = RelationalUpdateLevel.OnValueAssignment.value
-                to_put.append(entity)
+            try:
+                if entity["dest"].key not in values_keys:  # Relation has been removed
+                    to_delete.append(entity.key)
+                    continue
+
+            except (KeyError, AttributeError):  # This entry is corrupt (missing or empty dest)
+                to_delete.append(entity.key)
+
+            else:  # Relation: Updated
+                # Find the newest item matching this key (this has to been done this way)...
+                value = [value for value in values if value["dest"]["key"] == entity["dest"].key][0]
+                # ... and remove it from the list of values
+                values.remove(value)
+                values_keys.remove(value["dest"]["key"])
+
+                # Update existing database entry
+                __update_relation(entity, value)
+
+        # Add new database entries for the remaining values
+        for value in values:
+            __update_relation(db.Entity(db.Key("viur-relations", parent=key)), value)
+
+        # A key is either deleted or written, never both, so the order of the two is irrelevant
+        if to_delete:
+            db.delete(to_delete)
 
         if to_put:
             db.put(to_put)
+
+        # Call postSavedHandler on UsingSkel (RelSkel)
+        if self.using:
+            for idx, lang, value in self.iter_bone_value(skel, boneName):
+                if not value or not value["rel"]:
+                    continue
+                for bone_name, bone in value["rel"].items():
+                    bone.postSavedHandler(value["rel"], bone_name, key)
