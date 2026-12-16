@@ -159,7 +159,7 @@ class Cart(ShopModuleAbstract, Tree):
         """
         self.shop.discount.revalidate_session_basket()
         return self.render.listRootNodes([
-            self.render.renderSkelValues(skel)
+            skel.dump()
             for skel in self.getAvailableRootNodes(*args, **kwargs)
         ])
 
