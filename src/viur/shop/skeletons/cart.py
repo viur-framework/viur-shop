@@ -500,6 +500,7 @@ class CartItemSkel(TreeSkel):
 
     quantity = NumericBone(
         min=0,
+        max=2**63 - 1,
         defaultValue=0,
     )
 

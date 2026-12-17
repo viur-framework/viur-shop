@@ -412,6 +412,11 @@ class Cart(ShopModuleAbstract, Tree):
                 "quantity",
                 descr_appendix=f'Quantity cannot be negative! (reached {skel["quantity"]})'
             )
+        if skel["quantity"] > 2**63 - 1:
+            raise e.InvalidArgumentException(
+                "quantity",
+                descr_appendix=f'Quantity exceeds maximum allowed value! (reached {skel["quantity"]})'
+            )
         if skel["quantity"] == 0:
             skel.delete()
             EVENT_SERVICE.call(Event.ARTICLE_CHANGED, skel=skel, deleted=True)
