@@ -139,8 +139,8 @@ class Cart(ShopModuleAbstract, Tree):
         if user := current.user.get():
             for wishlist in user["wishlist"]:
                 root_nodes.append({
-                    "key": wishlist["key"],
-                    "name": wishlist["name"],
+                    "key": wishlist["dest"]["key"],
+                    "name": wishlist["dest"]["name"],
                     "cart_type": CartType.WISHLIST,
                 })
 
