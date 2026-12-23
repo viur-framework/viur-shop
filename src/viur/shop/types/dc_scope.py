@@ -395,7 +395,8 @@ class ScopeMinimumOrderValue(DiscountConditionScope):
         if self.cart_skel is not None and self.condition_skel["application_domain"] == ApplicationDomain.BASKET:
             # In this case the discount should be applied on the basket.
             # FIXME: The wrapped sub-cart must be checked, not the entire cart.
-            return self.condition_skel["scope_minimum_order_value"] <= self.cart_skel["total"]
+            total = self.cart_skel["total"]
+            return total is not None and self.condition_skel["scope_minimum_order_value"] <= total
 
         if self.article_skel is None:
             raise InvalidStateError("Missing context article")
@@ -403,7 +404,8 @@ class ScopeMinimumOrderValue(DiscountConditionScope):
         # In this case the discount should be applied only on a specific article,
         # the current article must have at least this price.
         # FIXME: nested discounts are not considered
-        return self.condition_skel["scope_minimum_order_value"] <= self.article_skel["shop_price_retail"]
+        price = self.article_skel["shop_price_retail"]
+        return price is not None and self.condition_skel["scope_minimum_order_value"] <= price
 
 
 @ConditionValidator.register
